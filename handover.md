@@ -61,4 +61,4 @@ Review `results/eval_v020.md`, then push tag `v0.2.0` and publish `docs/articles
 
 ## Key commit
 
-Local tag `v0.2.0` on this release commit. Push after review.
+`471917b` — governed tool-calling copilot, 30-task eval, tag `v0.2.0`. Push after review.
