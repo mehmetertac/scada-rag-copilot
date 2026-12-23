@@ -8,7 +8,18 @@ from typing import Any
 
 import yaml
 
-_PATH_FIELDS = ("persist_dir", "kb_dir")
+_PATH_FIELDS = ("persist_dir", "kb_dir", "history_db", "audit_dir")
+
+_DEFAULTS: dict[str, Any] = {
+    "twin_base_url": "http://127.0.0.1:8000",
+    "history_db": "storage/history.sqlite",
+    "audit_dir": "runs",
+    "min_retrieve_score": 0.0,
+    "step_budget_tools": 5,
+    "step_budget_llm": 2,
+    "twin_timeout_s": 30.0,
+    "twin_score_rows": 800,
+}
 
 
 def repo_root() -> Path:
@@ -29,6 +40,14 @@ class RagConfig:
     ollama_model: str
     ollama_base_url: str
     ollama_request_timeout: float
+    twin_base_url: str
+    history_db: Path
+    audit_dir: Path
+    min_retrieve_score: float
+    step_budget_tools: int
+    step_budget_llm: int
+    twin_timeout_s: float
+    twin_score_rows: int
 
     @classmethod
     def load(cls, path: Path | None = None, **overrides: Any) -> RagConfig:
@@ -38,13 +57,16 @@ class RagConfig:
         if not isinstance(raw, dict):
             raise ValueError(f"{config_path} must be a mapping")
 
-        data: dict[str, Any] = dict(raw)
+        data: dict[str, Any] = dict(_DEFAULTS)
+        data.update(raw)
         for key, value in overrides.items():
             if value is not None:
                 data[key] = value
 
         if str(data.get("embed_model", "")).strip().lower() == "mock":
             data["embed_mode"] = "mock"
+        if str(data.get("embed_mode", "")).strip().lower() == "mock":
+            data["min_retrieve_score"] = 0.0
 
         for key in _PATH_FIELDS:
             resolved = Path(data[key])

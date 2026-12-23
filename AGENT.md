@@ -8,22 +8,19 @@ Guidance for agents working in **scada-rag-copilot**. Read this file first, then
 
 | Doc | Purpose |
 | --- | --- |
-| [README.md](README.md) | Setup, grounded agent, eval table, limitations |
+| [README.md](README.md) | Setup, governed copilot, eval table, limitations |
 | [handover.md](handover.md) | Status, layout, module API, next step |
-| [CHANGELOG.md](CHANGELOG.md) | Unreleased day-1 notes |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Retrieval flow, chunk metadata, twin boundary |
-| [configs/rag.yaml](configs/rag.yaml) | Embed model, chunk size, Chroma path, Ollama model name |
-| [kb/](kb/) | Fault-mode notes, inspection checklist, escalation, EDP tag glossary |
-| [src/scada_rag/](src/scada_rag/) | `kb_loader`, `ingest`, `retrieve`, `agent`, `sanity` |
-| [tests/](tests/) | Unit tests (mock embeddings), CLI smoke, real-model sanity queries |
-| [eval/alarms.yaml](eval/alarms.yaml) | Labelled synthetic alarms for eval |
-| [notebooks/01_demo.ipynb](notebooks/01_demo.ipynb) | Ingest, sanity queries, one grounded alarm |
-| [results/sanity_queries.md](results/sanity_queries.md) | Last top-3 table for the five queries |
-| [wind-digital-twin](https://github.com/mehmetertac/wind-digital-twin) | Gearbox thermal twin. Cite residuals; do not import it |
-| [wind-turbine-anomaly](https://github.com/mehmetertac/wind-turbine-anomaly) | Earlier physics-residual baseline |
-| [grid-gnn-faults](https://github.com/mehmetertac/grid-gnn-faults) | Grid-fault classifier for electrical alarms |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | LLM vs deterministic boxes, tools, governance |
+| [configs/rag.yaml](configs/rag.yaml) | Embed model, twin URL, budgets, retrieve cutoff |
+| [kb/](kb/) | Fault-mode notes, checklist, escalation, EDP tag glossary |
+| [src/scada_rag/](src/scada_rag/) | Retrieval, tools, governor, copilot, eval |
+| [tests/](tests/) | Unit tests (mock embeddings, fake twin), CLI smoke |
+| [eval/alarms.yaml](eval/alarms.yaml) | v0.1.0 labelled alarms |
+| [eval/tasks.yaml](eval/tasks.yaml) | v0.2.0 thirty-task set |
+| [wind-digital-twin](https://github.com/mehmetertac/wind-digital-twin) | Gearbox thermal twin. Call `/twin/score` and `/twin/rul` through the whitelist |
 
-Headline contract: every ranked cause must cite a retrieved chunk or the agent abstains; the twin/GNN fields on the payload are context only; no invented setpoints or fake twin queries.
+Headline contract: every ranked cause must cite a retrieved chunk or the agent abstains. Numbers come from tool results. The copilot is advisory-only and never writes to the turbine.
 
 ---
 
@@ -49,9 +46,8 @@ Headline contract: every ranked cause must cite a retrieved chunk or the agent a
 ### 3. Tests — always, at least minimal
 
 - **Always create at least minimal unit tests**, even for small changes.
-- Add **integration** tests when wiring ingest and retrieve (real `bge-small` against `kb/`).
-- Add **functional** tests for the CLIs (`python -m scada_rag.ingest`, `python -m scada_rag.retrieve`).
-- Unit tests use `--embed-mode mock` and a temporary Chroma directory. They must not download a model.
+- Unit tests use `--embed-mode mock`, a temporary Chroma directory, and a fake twin client. They must not download a model.
+- Live twin tests skip when `http://127.0.0.1:8000/health` is down.
 
 ### 4. Run tests before commit or push
 
@@ -60,19 +56,11 @@ pytest tests/ -q
 python scripts/check_file_size.py
 ```
 
-**Git hooks:** After creating the venv:
-
-```powershell
-pip install -e ".[dev]"
-pre-commit install
-```
-
-Hooks run the file-size check and pytest (see [`.pre-commit-config.yaml`](.pre-commit-config.yaml)). If hooks do not exist yet, create them.
-
 ### 5. Keep reading in-repo docs
 
-- Do not guess the pipeline or the day-2 boundary from memory. Use [handover.md](handover.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Do not guess the pipeline from memory. Use [handover.md](handover.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Do not invent OEM trip setpoints in `kb/`. Label site-practice numbers as examples and point at the alarm manual.
+- Do not add a write tool. Side-effect intent returns an approval request.
 
 ---
 

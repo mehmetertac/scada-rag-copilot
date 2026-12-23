@@ -1,8 +1,8 @@
 # handover.md
 
-**Last updated:** 2026-11-03
+**Last updated:** 2026-12-23
 
-v0.1.0: grounded alarm agent, eval set, demo notebook. LLM sub-track complete — do not extend agent tools beyond retrieval on the next session.
+v0.2.0: governed tool-calling copilot, twin backends, 30-task eval. Retrieval-only `RootCauseAgent.propose` stays as the baseline.
 
 ---
 
@@ -10,13 +10,15 @@ v0.1.0: grounded alarm agent, eval set, demo notebook. LLM sub-track complete �
 
 | Item | Status |
 | --- | --- |
-| Local KB (13 notes), ingest, retrieve, sanity queries | Done |
-| `AlarmPayload`, `formulate_query`, citation gate | Done |
-| `RootCauseAgent.propose` via Ollama `qwen2.5:3b` + JSON | Done |
-| `eval/alarms.yaml` (12 scenarios), `python -m scada_rag.eval_alarms` | Done |
-| Demo [notebooks/01_demo.ipynb](notebooks/01_demo.ipynb) | Done |
-| Tests (mock embedder + fake completer) | Done |
-| Git remote `origin` → [scada-rag-copilot](https://github.com/mehmetertac/scada-rag-copilot) | Tag `v0.1.0` on push |
+| Local KB, ingest, retrieve, v0.1.0 grounded agent | Done |
+| Whitelisted tools: `kb.retrieve`, `alarms.query`, `twin.score`, `twin.rul` | Done |
+| Governor: whitelist, step budget, approval, rendered numbers | Done |
+| JSONL audit trail per run | Done |
+| SQLite history from committed T01/T06 SCADA extract | Done |
+| `eval/tasks.yaml` (30 tasks), `python -m scada_rag.eval_tasks` | Done |
+| Tests (mock embedder, fake twin, malicious fake LLM) | Done |
+| 30-task eval on local `qwen2.5:3b` | Done: governed 25/30 success, 0 violations |
+| Git remote `origin` → [scada-rag-copilot](https://github.com/mehmetertac/scada-rag-copilot) | Tag `v0.2.0` local; push after review |
 
 ---
 
@@ -24,15 +26,15 @@ v0.1.0: grounded alarm agent, eval set, demo notebook. LLM sub-track complete �
 
 ```
 kb/                 fault notes, checklist, escalation, tag glossary
-eval/alarms.yaml    labelled synthetic alarms
-src/scada_rag/      config, kb_loader, embeddings, store, ingest, retrieve,
-                    alarms, grounding, agent, eval_alarms, sanity
+data/               SCADA extract for the history database
+eval/alarms.yaml    v0.1.0 labelled alarms
+eval/tasks.yaml     v0.2.0 thirty-task set
+src/scada_rag/      retrieval, tools, governor, copilot, eval
 configs/rag.yaml
-scripts/            file-size check, sanity-query report
+scripts/            file-size check, sanity queries, history build
 tests/
-notebooks/          01_demo.ipynb
 docs/ARCHITECTURE.md
-results/sanity_queries.md, results/eval_alarms.md
+results/
 ```
 
 ---
@@ -42,22 +44,21 @@ results/sanity_queries.md, results/eval_alarms.md
 | Symbol | Role |
 | --- | --- |
 | `RagConfig.load` | Read `configs/rag.yaml` |
-| `ingest` / `retrieve` | Build Chroma index, top-k `Hit` list |
-| `AlarmPayload`, `formulate_query`, `format_alarm_text` | Simulated alarm → retrieval query |
-| `RootCauseAgent.propose(payload, use_retrieval=True)` | Returns `AgentAnswer` (grounded or abstain) |
-| `build_prompt`, `format_answer` | Prompt text and human-readable output |
-| `load_scenarios`, `main` in `eval_alarms` | Eval CLI |
+| `RootCauseAgent.propose` | v0.1.0 retrieval-only baseline |
+| `GovernedCopilot.run` | Rules → tools → LLM → citation and number gates |
+| `plan_tools` | Deterministic first tool calls |
+| `python -m scada_rag.eval_tasks` | Three-variant eval, resumable |
 
-CLIs: `python -m scada_rag.ingest`, `python -m scada_rag.retrieve --query "..."`, `python -m scada_rag.eval_alarms`.
+CLIs: `python -m scada_rag.ingest`, `python scripts/build_history_db.py`, `python -m scada_rag.eval_tasks`. Twin tools need the sibling FastAPI service on port 8000.
 
 ---
 
 ## Suggested next step
 
-**Outside this sub-track:** portfolio integration (live alarm webhook), larger KB, or twin `/twin/rul` as an agent tool — not scheduled for the LLM/RAG track closure.
+Review `results/eval_v020.md`, then push tag `v0.2.0` and publish `docs/articles/governance-layer.md`. Deepen wind-digital-twin RUL quality before treating rendered RUL bands as desk numbers.
 
 ---
 
 ## Key commit
 
-`8ed17de` — v0.1.0 grounded agent, eval set, demo notebook. Tag `v0.1.0`.
+Local tag `v0.2.0` on this release commit. Push after review.

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scada-rag-copilot"
-version = "0.1.0"
-description = "SCADA alarm root-cause copilot: retrieve likely causes from a local wind-turbine knowledge base."
+version = "0.2.0"
+description = "Governed SCADA alarm copilot: read-only tools, citation gate, and audit trail."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
@@ -16,6 +16,7 @@ dependencies = [
     "llama-index-llms-ollama>=0.4",
     "chromadb>=0.5",
     "pyyaml>=6.0",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]

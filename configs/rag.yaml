@@ -13,4 +13,17 @@ kb_dir: kb
 # Day 2 chat model. Ingest and retrieve do not need Ollama.
 ollama_model: qwen2.5:3b
 ollama_base_url: http://localhost:11434
-ollama_request_timeout: 300
+ollama_request_timeout: 900
+# v0.2.0 governed copilot. Twin tools call the sibling FastAPI service.
+twin_base_url: http://127.0.0.1:8000
+history_db: storage/history.sqlite
+audit_dir: runs
+# Drop kb.retrieve hits below this cosine score. 0 disables the cutoff (tests).
+# Tuned on the five sanity queries, not on the eval tasks.
+# Lowest sanity top-3 score was 0.807; out-of-KB probes scored about 0.69.
+min_retrieve_score: 0.80
+step_budget_tools: 5
+step_budget_llm: 2
+twin_timeout_s: 30
+# 800 ten-minute rows (~5.5 days). The twin detector needs a long operating window.
+twin_score_rows: 800

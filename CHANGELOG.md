@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0] - 2026-12-23
+
+### Added
+
+- Whitelisted read-only tools: `kb.retrieve`, `alarms.query`, `twin.score`, `twin.rul`.
+- Governance layer: whitelist, step budget, approval for side-effect intent, numbers rendered from tool facts.
+- Persistent JSONL audit trail per run.
+- Read-only SQLite history built from a committed T01/T06 SCADA extract and a synthetic alarm log.
+- Thirty-task eval with retrieval-only, governed, and no-governance variants.
+- README sections for the O&M desk and the advisory-only statement.
+
+### Changed
+
+- `kb.retrieve` drops hits below a relevance cutoff tuned on the five sanity queries.
+- Architecture docs now mark which box is the LLM and which boxes are deterministic.
+
 ## [0.1.0] - 2026-11-03
 
 ### Added
@@ -15,4 +31,5 @@
 
 - Local wind-turbine knowledge base, `bge-small` ingest, Chroma store, five-query sanity check.
 
+[0.2.0]: https://github.com/mehmetertac/scada-rag-copilot/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mehmetertac/scada-rag-copilot/releases/tag/v0.1.0

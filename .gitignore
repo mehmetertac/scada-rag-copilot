@@ -9,5 +9,9 @@ dist/
 build/
 .env
 storage/
+runs/
+results/eval_v020_progress.json
+results/eval_v020_run.log
+results/eval_v020_run.err
 .ipynb_checkpoints/
 *.chroma

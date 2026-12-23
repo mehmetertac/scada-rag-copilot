@@ -20,6 +20,7 @@ class AlarmPayload:
     snapshot: dict[str, float | int | str]
     anomaly_score: float | None = None
     shap_sensors: tuple[ShapSensor, ...] = field(default_factory=tuple)
+    remark: str = ""
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> AlarmPayload:
@@ -36,6 +37,7 @@ class AlarmPayload:
             snapshot=dict(data.get("snapshot") or {}),
             anomaly_score=float(score) if score is not None else None,
             shap_sensors=shap,
+            remark=str(data.get("remark") or ""),
         )
 
 
@@ -54,6 +56,8 @@ def format_alarm_text(payload: AlarmPayload) -> str:
         lines.append("top SHAP sensors (from grid-gnn-faults / twin context, not queried here):")
         for s in payload.shap_sensors:
             lines.append(f"  {s.tag}: {s.contribution:.4f}")
+    if payload.remark:
+        lines.append(f"remark: {payload.remark}")
     return "\n".join(lines)
 
 
