@@ -6,7 +6,7 @@ A local **advisory** copilot for wind-turbine SCADA alarms. You pass a simulated
 
 The hybrid twin in [wind-digital-twin](https://github.com/mehmetertac/wind-digital-twin) is a live read-only backend for gearbox score and RUL. Electrical context from [grid-gnn-faults](https://github.com/mehmetertac/grid-gnn-faults) can still be attached on the alarm payload.
 
-Pipeline: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Status: [handover.md](handover.md).
+Pipeline: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Module map: [docs/PYTHON_FILES.md](docs/PYTHON_FILES.md). Status: [handover.md](handover.md).
 
 ## Architecture
 

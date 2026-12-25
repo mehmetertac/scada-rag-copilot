@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `docs/PYTHON_FILES.md`: file-by-file description of `scripts/` and `src/`, plus an explanation of the pipeline chart.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

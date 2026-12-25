@@ -12,6 +12,7 @@ Guidance for agents working in **scada-rag-copilot**. Read this file first, then
 | [handover.md](handover.md) | Status, layout, module API, next step |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | LLM vs deterministic boxes, tools, governance |
+| [docs/PYTHON_FILES.md](docs/PYTHON_FILES.md) | What each `.py` file in `scripts/` and `src/` does |
 | [configs/rag.yaml](configs/rag.yaml) | Embed model, twin URL, budgets, retrieve cutoff |
 | [kb/](kb/) | Fault-mode notes, checklist, escalation, EDP tag glossary |
 | [src/scada_rag/](src/scada_rag/) | Retrieval, tools, governor, copilot, eval |

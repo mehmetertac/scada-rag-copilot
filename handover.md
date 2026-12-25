@@ -1,8 +1,8 @@
 # handover.md
 
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-25
 
-v0.2.0: governed tool-calling copilot, twin backends, 30-task eval. Retrieval-only `RootCauseAgent.propose` stays as the baseline.
+v0.2.0: governed tool-calling copilot, twin backends, 30-task eval. Retrieval-only `RootCauseAgent.propose` stays as the baseline. No functional change since the v0.2.0 tag; this update adds `docs/PYTHON_FILES.md`.
 
 ---
 
@@ -18,7 +18,8 @@ v0.2.0: governed tool-calling copilot, twin backends, 30-task eval. Retrieval-on
 | `eval/tasks.yaml` (30 tasks), `python -m scada_rag.eval_tasks` | Done |
 | Tests (mock embedder, fake twin, malicious fake LLM) | Done |
 | 30-task eval on local `qwen2.5:3b` | Done: governed 25/30 success, 0 violations |
-| Git remote `origin` → [scada-rag-copilot](https://github.com/mehmetertac/scada-rag-copilot) | Tag `v0.2.0` local; push after review |
+| Module reference `docs/PYTHON_FILES.md` | Done |
+| Git remote `origin` → [scada-rag-copilot](https://github.com/mehmetertac/scada-rag-copilot) | Tag `v0.2.0` local |
 
 ---
 
@@ -34,6 +35,7 @@ configs/rag.yaml
 scripts/            file-size check, sanity queries, history build
 tests/
 docs/ARCHITECTURE.md
+docs/PYTHON_FILES.md  Python files in scripts/ and src/
 results/
 ```
 
@@ -55,7 +57,7 @@ CLIs: `python -m scada_rag.ingest`, `python scripts/build_history_db.py`, `pytho
 
 ## Suggested next step
 
-Review `results/eval_v020.md`, then push tag `v0.2.0` and publish `docs/articles/governance-layer.md`. Deepen wind-digital-twin RUL quality before treating rendered RUL bands as desk numbers.
+Push tag `v0.2.0` if it is still local, then publish `docs/articles/governance-layer.md`. Deepen wind-digital-twin RUL quality before treating rendered RUL bands as desk numbers.
 
 ---
 
