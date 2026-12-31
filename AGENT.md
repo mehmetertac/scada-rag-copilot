@@ -15,10 +15,13 @@ Guidance for agents working in **scada-rag-copilot**. Read this file first, then
 | [docs/PYTHON_FILES.md](docs/PYTHON_FILES.md) | What each `.py` file in `scripts/` and `src/` does |
 | [configs/rag.yaml](configs/rag.yaml) | Embed model, twin URL, budgets, retrieve cutoff |
 | [kb/](kb/) | Fault-mode notes, checklist, escalation, EDP tag glossary |
-| [src/scada_rag/](src/scada_rag/) | Retrieval, tools, governor, copilot, eval |
+| [src/scada_rag/](src/scada_rag/) | Retrieval, hybrid rerank, tools, governor, loop, copilot, eval |
 | [tests/](tests/) | Unit tests (mock embeddings, fake twin), CLI smoke |
 | [eval/alarms.yaml](eval/alarms.yaml) | v0.1.0 labelled alarms |
 | [eval/tasks.yaml](eval/tasks.yaml) | v0.2.0 thirty-task set |
+| [evals/golden.jsonl](evals/golden.jsonl) | Week 21 golden retrieval set, including decline rows |
+| [docs/RETRIEVAL.md](docs/RETRIEVAL.md) | Hybrid retrieval, RRF, rerank, decline threshold |
+| [docs/API_BUDGET.md](docs/API_BUDGET.md) | Local weekly cap and cache directories |
 | [wind-digital-twin](https://github.com/mehmetertac/wind-digital-twin) | Gearbox thermal twin. Call `/twin/score` and `/twin/rul` through the whitelist |
 
 Headline contract: every ranked cause must cite a retrieved chunk or the agent abstains. Numbers come from tool results. The copilot is advisory-only and never writes to the turbine.

@@ -5,6 +5,16 @@
 ### Added
 
 - `docs/PYTHON_FILES.md`: file-by-file description of `scripts/` and `src/`, plus an explanation of the pipeline chart.
+- Golden retrieval set `evals/golden.jsonl` (50 tasks, 18% decline) and labeling protocol `docs/EVAL_GOLDEN.md`.
+- Hybrid retrieval: BM25 + dense reciprocal rank fusion, MiniLM cross-encoder rerank, structured decline.
+- Plain-Python tool loop in `src/scada_rag/loop.py` with governor whitelist and fake-LLM tests.
+- Disk cache for embeddings and eval LLM calls; `docs/API_BUDGET.md`.
+- Retrieval eval table vs the v0.2 vector baseline; GitHub Actions smoke on Ubuntu and Windows.
+
+### Changed
+
+- Default `kb.retrieve` path is hybrid+rerank. Vector mode remains callable for the baseline column.
+- Ingest writes stable `chunk_id` values and `storage/chunks.jsonl`. Re-run ingest after upgrade.
 
 ## [0.2.0] - 2026-12-23
 

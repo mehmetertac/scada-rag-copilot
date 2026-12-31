@@ -21,9 +21,23 @@ audit_dir: runs
 # Drop kb.retrieve hits below this cosine score. 0 disables the cutoff (tests).
 # Tuned on the five sanity queries, not on the eval tasks.
 # Lowest sanity top-3 score was 0.807; out-of-KB probes scored about 0.69.
+# Applied only in retrieval_mode=vector. Hybrid decline uses decline_threshold.
 min_retrieve_score: 0.80
 step_budget_tools: 5
 step_budget_llm: 2
 twin_timeout_s: 30
 # 800 ten-minute rows (~5.5 days). The twin detector needs a long operating window.
 twin_score_rows: 800
+# Week 21 retrieval. vector keeps the v0.2 dense path for the baseline column.
+retrieval_mode: hybrid
+hybrid_candidate_k: 20
+rrf_k: 60
+rerank_model: cross-encoder/ms-marco-MiniLM-L-6-v2
+rerank_mode: huggingface
+# Cross-encoder logit. Calibrated on the golden decline rows; see docs/RETRIEVAL.md.
+decline_threshold: 0.0
+loop_max_steps: 6
+cache_dir: storage/cache
+chunks_path: storage/chunks.jsonl
+cache_embeddings: true
+cache_llm: true

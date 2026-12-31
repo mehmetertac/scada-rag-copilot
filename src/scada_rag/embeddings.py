@@ -9,6 +9,7 @@ import os
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from pydantic import Field
 
+from scada_rag.cache import CachedEmbedding, EmbeddingCache
 from scada_rag.config import RagConfig
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -73,5 +74,10 @@ def build_embed_model(config: RagConfig) -> BaseEmbedding:
         if "bge" in config.embed_model.lower():
             kwargs["query_instruction"] = _BGE_QUERY_INSTRUCTION
         model = HuggingFaceEmbedding(**kwargs)
+    if config.cache_embeddings:
+        model = CachedEmbedding(
+            model,
+            EmbeddingCache(config.cache_dir, f"{config.embed_mode}:{config.embed_model}"),
+        )
     _EMBED_CACHE[key] = model
     return model

@@ -9,6 +9,7 @@ from pathlib import Path
 from llama_index.core import StorageContext, VectorStoreIndex
 from llama_index.core.node_parser import SentenceSplitter
 
+from scada_rag.chunks import assign_chunk_ids, records_from_nodes, write_chunks
 from scada_rag.config import RagConfig
 from scada_rag.embeddings import build_embed_model
 from scada_rag.kb_loader import load_kb
@@ -28,9 +29,10 @@ def chunk_documents(documents: list, config: RagConfig) -> list:
 def ingest(config: RagConfig) -> int:
     """Rebuild the vector store from ``config.kb_dir``. Returns the node count."""
     documents = load_kb(config.kb_dir)
-    nodes = chunk_documents(documents, config)
+    nodes = assign_chunk_ids(chunk_documents(documents, config))
     if not nodes:
         raise RuntimeError(f"Chunking produced no nodes from {config.kb_dir}")
+    write_chunks(config.chunks_path, records_from_nodes(nodes))
 
     embed_model = build_embed_model(config)
     vector_store = open_vector_store(config.persist_dir, config.collection, reset=True)

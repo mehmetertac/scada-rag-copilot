@@ -30,28 +30,46 @@ def run_kb_retrieve(
             [],
         )
     top_k = args.get("top_k")
+    mode = args.get("mode")
+    k = int(top_k) if top_k else None
     try:
-        hits = retrieve_fn(query, config, top_k=int(top_k) if top_k else None)
+        if mode:
+            hits = retrieve_fn(query, config, top_k=k, mode=str(mode))
+        else:
+            hits = retrieve_fn(query, config, top_k=k)
+    except TypeError:
+        try:
+            hits = retrieve_fn(query, config, top_k=k)
+        except TypeError:
+            hits = retrieve_fn(query, config)
     except FileNotFoundError as exc:
         return unavailable(call_id, "kb.retrieve", args, str(exc)), []
 
-    cutoff = float(config.min_retrieve_score)
-    kept = [hit for hit in hits if hit.score >= cutoff] if cutoff > 0 else list(hits)
+    retrieval_mode = str(mode or config.retrieval_mode)
+    if retrieval_mode == "hybrid":
+        kept = list(hits)
+        cutoff = float(config.decline_threshold)
+        score_unit = "rerank"
+    else:
+        cutoff = float(config.min_retrieve_score)
+        kept = [hit for hit in hits if hit.score >= cutoff] if cutoff > 0 else list(hits)
+        score_unit = "cosine"
     facts = [
         {
             "id": f"{call_id}.hit{rank}",
             "variable": "retrieve_score",
             "value": round(hit.score, 3),
-            "unit": "cosine",
+            "unit": score_unit,
             "timestamp": "",
             "source": hit.source,
+            "chunk_id": hit.chunk_id,
         }
         for rank, hit in enumerate(kept, start=1)
     ]
     result = ToolResult(
         call_id=call_id,
         name="kb.retrieve",
-        args={"query": query, "top_k": top_k or config.top_k},
+        args={"query": query, "top_k": top_k or config.top_k, "mode": retrieval_mode},
         status="ok" if kept else "unavailable",
         data={
             "query": query,
@@ -62,11 +80,13 @@ def run_kb_retrieve(
                     "score": hit.score,
                     "text": hit.text,
                     "doc_title": hit.doc_title,
+                    "chunk_id": hit.chunk_id,
                 }
                 for hit in kept
             ],
             "dropped_below_cutoff": len(hits) - len(kept),
             "cutoff": cutoff,
+            "mode": retrieval_mode,
         },
         facts=facts,
         message="" if kept else "no knowledge-base section passed the relevance cutoff",

@@ -1,0 +1,25 @@
+{
+  "n_tasks": 50,
+  "vector": {
+    "mode": "vector",
+    "n_answerable": 41,
+    "n_decline": 9,
+    "precision_at_5": 0.6292682926829266,
+    "recall_at_5": 0.75,
+    "citation_accuracy": 1.0,
+    "decline_precision": 0.28125,
+    "decline_recall": 1.0,
+    "latency_p50_s": 0.06281409994699061
+  },
+  "hybrid": {
+    "mode": "hybrid",
+    "n_answerable": 41,
+    "n_decline": 9,
+    "precision_at_5": 0.6926829268292684,
+    "recall_at_5": 0.8434959349593496,
+    "citation_accuracy": 1.0,
+    "decline_precision": 1.0,
+    "decline_recall": 0.8888888888888888,
+    "latency_p50_s": 2.4869460000190884
+  }
+}

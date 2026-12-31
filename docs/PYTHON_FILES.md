@@ -1,6 +1,6 @@
 # Python files in `scripts/` and `src/`
 
-Reference for v0.2.0 of `scada-rag-copilot`. Package layout is `src/scada_rag/` plus the `tools/` subpackage. Tests live in `tests/` and are out of scope here.
+Reference for `scada-rag-copilot`. Package layout is `src/scada_rag/` plus the `tools/` subpackage. Tests live in `tests/` and are out of scope here. Week 21 adds hybrid retrieval, a golden set, and `loop.py`.
 
 The copilot is advisory-only. Deterministic code chooses tools, enforces rules, and renders numbers. The LLM ranks causes from retrieved notes and tool results.
 
@@ -71,7 +71,8 @@ In one sentence: ingest fills Chroma; a run routes the alarm, the governor calls
 | Layer | Files |
 | --- | --- |
 | Config and package | `config.py`, `__init__.py` |
-| Knowledge base and retrieval | `kb_loader.py`, `ingest.py`, `embeddings.py`, `store.py`, `retrieve.py`, `sanity.py` |
+| Knowledge base and retrieval | `kb_loader.py`, `ingest.py`, `embeddings.py`, `store.py`, `retrieve.py`, `hits.py`, `chunks.py`, `hybrid.py`, `decline.py`, `cache.py`, `sanity.py` |
+| Week 21 loop and golden eval | `loop.py`, `eval_golden.py`, `eval_retrieval.py` |
 | v0.1.0 baseline | `alarms.py`, `agent.py`, `grounding.py`, `eval_alarms.py` |
 | History | `history.py` |
 | Intent, routing, governance | `intent.py`, `router.py`, `governance.py`, `audit.py` |
@@ -79,7 +80,7 @@ In one sentence: ingest fills Chroma; a run routes the alarm, the governor calls
 | v0.2.0 copilot | `copilot.py`, `render.py`, `violations.py`, `eval_tasks.py` |
 | Operator scripts | `scripts/check_file_size.py`, `scripts/sanity_queries.py`, `scripts/build_history_db.py` |
 
-CLIs that live inside the package (invoked with `python -m scada_rag.<module>`): `ingest`, `retrieve`, `eval_alarms`, `eval_tasks`.
+CLIs that live inside the package (invoked with `python -m scada_rag.<module>`): `ingest`, `retrieve`, `eval_alarms`, `eval_tasks`, `eval_retrieval`.
 
 ---
 
@@ -163,11 +164,27 @@ CLI flags: `--config`, `--embed-mode {huggingface,mock}`, `--persist-dir`, `--kb
 
 CLI: `python -m scada_rag.retrieve --query "..."`.
 
-- `Hit` — frozen record: score, doc title, section, source filename, text, component, doc type.
-- `retrieve(query, config, top_k=None)` — requires a prior ingest. Opens the collection without reset, retrieves top-k, maps llama-index nodes to `Hit`. Missing or empty collection raises `FileNotFoundError` telling the caller to run ingest.
+- `Hit` — frozen record in `hits.py`, re-exported here: score, doc title, section, source filename, text, component, doc type, `chunk_id`.
+- `retrieve(query, config, top_k=None, mode=None)` — requires a prior ingest. `mode=vector` is the v0.2 dense path. `mode=hybrid` (default) runs BM25 + dense RRF and cross-encoder rerank. Missing or empty collection raises `FileNotFoundError` telling the caller to run ingest.
 - `format_hits()` — human-readable ranked list with a 280-character preview.
 
-CLI flags: `--query` (required), `--top-k`, `--config`, `--embed-mode`, `--persist-dir`. Exit `2` if the index is missing.
+CLI flags: `--query` (required), `--top-k`, `--config`, `--embed-mode`, `--persist-dir`, `--mode`. Exit `2` if the index is missing.
+
+### `hits.py`, `chunks.py`, `hybrid.py`, `decline.py`, `cache.py`
+
+- `hits.Hit` — shared retrieval record.
+- `chunks.py` — stable `chunk_id`, write/load `storage/chunks.jsonl`.
+- `hybrid.py` — BM25, reciprocal rank fusion, mock or MiniLM rerank.
+- `decline.py` — `should_decline` when there are no hits, no chunk id, or top score `< decline_threshold`. Status `insufficient_evidence`, message `no grounded cause found`.
+- `cache.py` — disk cache for embeddings and eval LLM calls under `storage/cache/`.
+
+### `loop.py`
+
+Plain-Python tool loop. No LangGraph. Pack hybrid hits, decline if needed, then chat with whitelist tools through the governor. Stop on JSON, no tool call, or `loop_max_steps`. Tool `error`/`unavailable` is retried once.
+
+### `eval_golden.py` / `eval_retrieval.py`
+
+Loader for `evals/golden.jsonl`. `python -m scada_rag.eval_retrieval` scores v0.2 vector vs hybrid+rerank and writes `results/eval_retrieval_v021.md`. `--smoke` fails if hybrid precision@5 drops more than the margin below `results/baseline_week21.json`.
 
 ### `sanity.py`
 
@@ -402,7 +419,9 @@ CLI flags: `--config`, `--eval-file`, `--output`, `--no-resume`. Twin tasks need
 | Entry | Main modules |
 | --- | --- |
 | `python -m scada_rag.ingest` | `config`, `kb_loader`, `embeddings`, `store`, `ingest` |
-| `python -m scada_rag.retrieve` | `config`, `embeddings`, `store`, `retrieve` |
+| `python -m scada_rag.retrieve` | `config`, `embeddings`, `store`, `retrieve`, `hybrid` |
+| `python -m scada_rag.eval_retrieval` | `eval_golden`, `retrieve`, `decline`, `eval_retrieval` |
+| `AgentLoop.run` | `loop`, `decline`, `governance`, `tools/*`, `grounding` |
 | `python scripts/sanity_queries.py` | `ingest`, `retrieve`, `sanity` |
 | `python scripts/build_history_db.py` | `history` |
 | `python -m scada_rag.eval_alarms` | `agent`, `grounding`, `eval_alarms` |

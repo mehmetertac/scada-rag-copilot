@@ -31,3 +31,4 @@ def test_ingested_chunks_keep_section_metadata(tmp_path, fixture_kb) -> None:
     assert all(hit.doc_title for hit in hits)
     assert all(hit.section for hit in hits)
     assert all(hit.source.endswith(".md") for hit in hits)
+    assert all(hit.chunk_id for hit in hits)

@@ -6,21 +6,25 @@ A local **advisory** copilot for wind-turbine SCADA alarms. You pass a simulated
 
 The hybrid twin in [wind-digital-twin](https://github.com/mehmetertac/wind-digital-twin) is a live read-only backend for gearbox score and RUL. Electrical context from [grid-gnn-faults](https://github.com/mehmetertac/grid-gnn-faults) can still be attached on the alarm payload.
 
-Pipeline: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Module map: [docs/PYTHON_FILES.md](docs/PYTHON_FILES.md). Status: [handover.md](handover.md).
+Pipeline: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Module map: [docs/PYTHON_FILES.md](docs/PYTHON_FILES.md). Retrieval notes: [docs/RETRIEVAL.md](docs/RETRIEVAL.md). Status: [handover.md](handover.md).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  alarm["Alarm + operator request"] --> router["Router — deterministic"]
-  router --> gov["Governor — deterministic"]
-  gov --> tools["Read-only tools — deterministic"]
-  tools --> llm["qwen2.5:3b — LLM"]
-  llm --> render["Citation + numbers — deterministic"]
-  render --> out["Ranked causes + provenance"]
+  query["Alarm or doc question"] --> hybrid["BM25 + vector RRF"]
+  hybrid --> rerank["Cross-encoder rerank"]
+  rerank --> decline{"Score below tau?"}
+  decline -->|yes| insuff["insufficient evidence"]
+  decline -->|no| loop["Plain-Python tool loop"]
+  loop --> gov["Governor whitelist"]
+  gov --> tools["Read-only tools"]
+  tools --> loop
+  loop --> cite["Citation gate"]
+  cite --> out["Grounded answer or decline"]
 ```
 
-The LLM interprets and explains. Deterministic software computes, gates, and renders.
+The LLM interprets and explains. Deterministic software computes, gates, and renders. v0.2 `GovernedCopilot` remains available as the governed baseline.
 
 ## Quickstart
 
@@ -33,6 +37,7 @@ pre-commit install
 python -m scada_rag.ingest
 python scripts/build_history_db.py
 python -m scada_rag.retrieve --query "gearbox HSS bearing temp rising at partial load"
+python -m scada_rag.eval_retrieval --skip-ingest
 
 # Twin service (sibling repo), then the governed eval
 # In wind-digital-twin: uvicorn twin_service.api.app:app --port 8000
@@ -43,7 +48,22 @@ pytest tests/ -q
 python scripts/sanity_queries.py
 ```
 
-The first ingest downloads `BAAI/bge-small-en-v1.5` (~130 MB) into `storage/chroma/` (gitignored). History lives in `storage/history.sqlite`. Twin calls need the sibling FastAPI service on port 8000.
+The first ingest downloads `BAAI/bge-small-en-v1.5` (~130 MB) into `storage/chroma/` (gitignored) and writes `storage/chunks.jsonl`. Hybrid retrieve also downloads `cross-encoder/ms-marco-MiniLM-L-6-v2`. History lives in `storage/history.sqlite`. Twin calls need the sibling FastAPI service on port 8000. Re-run ingest after pulling this version so chunks carry `chunk_id`.
+
+## Eval (Week 21 retrieval)
+
+Fifty golden tasks in [evals/golden.jsonl](evals/golden.jsonl), including 9 decline / not-in-KB items (18%). Full table: [results/eval_retrieval_v021.md](results/eval_retrieval_v021.md). Refresh with `python -m scada_rag.eval_retrieval`. Labeling protocol: [docs/EVAL_GOLDEN.md](docs/EVAL_GOLDEN.md). Failures: [docs/WHAT_FAILED.md](docs/WHAT_FAILED.md).
+
+| Metric | v0.2 vector | hybrid+rerank |
+| --- | --- | --- |
+| Context precision@5 | 62.9% | 69.3% |
+| Context recall@5 | 75.0% | 84.3% |
+| Citation accuracy | 100.0% | 100.0% |
+| Decline precision | 28.1% | 100.0% |
+| Decline recall | 100.0% | 88.9% |
+| Latency p50 (s) | 0.063 | 2.487 |
+
+Hybrid+rerank wins precision and recall. Citation accuracy is source-level: a top-5 hit on the labelled filename counts. Hybrid decline missed the OEM-setpoint probe, which names an HSS bearing the notes do discuss. The reranker costs about 2.4 s p50 on CPU.
 
 ## Eval (v0.2.0)
 
@@ -76,9 +96,11 @@ This software is a decision-support reader. It has no path to the turbine contro
 | --- | --- |
 | [kb/](kb/) | 13 fault/procedure/reference notes |
 | [eval/tasks.yaml](eval/tasks.yaml) | 30 labelled tasks |
-| [src/scada_rag/copilot.py](src/scada_rag/copilot.py) | Governed loop |
+| [evals/golden.jsonl](evals/golden.jsonl) | 50-task golden retrieval set |
+| [src/scada_rag/loop.py](src/scada_rag/loop.py) | Plain-Python tool loop |
+| [src/scada_rag/copilot.py](src/scada_rag/copilot.py) | v0.2 governed loop |
 | [src/scada_rag/agent.py](src/scada_rag/agent.py) | v0.1.0 retrieval-only baseline |
-| [configs/rag.yaml](configs/rag.yaml) | Embed model, budgets, twin URL |
+| [configs/rag.yaml](configs/rag.yaml) | Embed model, budgets, twin URL, retrieval mode |
 
 ## Honest limitations
 
@@ -87,6 +109,8 @@ This software is a decision-support reader. It has no path to the turbine contro
 - `/twin/score` returns no points when the window has too few operating samples.
 - No live SCADA and no control writes.
 - Local `qwen2.5:3b` on CPU is slow. The published eval uses that model.
+- Hybrid rerank is slower than dense retrieval (p50 about 2.5 s vs 0.06 s on this CPU).
+- Decline is score-based. A not-in-KB question that still names a real component can retrieve that note.
 
 ## Sanity check
 
