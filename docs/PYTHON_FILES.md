@@ -1,61 +1,64 @@
 # Python files in `scripts/` and `src/`
 
-Reference for `scada-rag-copilot`. Package layout is `src/scada_rag/` plus the `tools/` subpackage. Tests live in `tests/` and are out of scope here. Week 21 adds hybrid retrieval, a golden set, and `loop.py`.
+Reference for `scada-rag-copilot`. Package layout is `src/scada_rag/` plus the `tools/` subpackage. Tests live in `tests/` and are out of scope here. Week 21 adds hybrid retrieval, a golden set, a decline gate, and `loop.py`. Package version is `0.3.0`.
 
 The copilot is advisory-only. Deterministic code chooses tools, enforces rules, and renders numbers. The LLM ranks causes from retrieved notes and tool results.
 
-Related docs: [ARCHITECTURE.md](ARCHITECTURE.md), [../handover.md](../handover.md), [../configs/rag.yaml](../configs/rag.yaml).
+Related docs: [ARCHITECTURE.md](ARCHITECTURE.md), [RETRIEVAL.md](RETRIEVAL.md), [EVAL_GOLDEN.md](EVAL_GOLDEN.md), [API_BUDGET.md](API_BUDGET.md), [../handover.md](../handover.md), [../configs/rag.yaml](../configs/rag.yaml).
 
 ---
 
 ## How the files fit together
 
 ```
-kb/*.md  →  kb_loader  →  ingest  →  Chroma (store)
+kb/*.md  →  kb_loader  →  ingest  →  Chroma (store) + chunks.jsonl
                                       ↓
-alarm + request  →  router.plan_tools  →  Governor  →  tools (kb / alarms / twin)
+query  →  hybrid retrieve (BM25 + vector RRF + rerank)  →  decline gate
                                       ↓
-                               GovernedCopilot  →  LLM  →  grounding + render
+                               AgentLoop  →  Governor  →  tools (kb / alarms / twin)
+                                      ↓
+                               citation gate  →  grounded answer or insufficient_evidence
                                       ↓
                                AuditLog (runs/*.jsonl)
 ```
 
-The chart is two pipelines stacked on top of each other. The top row is **offline setup**: turn the knowledge-base notes into a searchable index. The rest is **one copilot run**: take an alarm, call read-only tools, let the LLM explain, then gate and log the answer.
+The chart is two pipelines stacked on top of each other. The top row is **offline setup**: turn the knowledge-base notes into a searchable index and a BM25 corpus. The rest is **one Week 21 loop run**: retrieve, decline if evidence is weak, call read-only tools, cite, and log.
+
+v0.2 `GovernedCopilot.run` is still in the repo. It uses the same index and tools, with a rules-first planner instead of `loop.py`. That path is described after the Week 21 flow.
 
 ### Top row: build the index once
 
-This happens before any alarm is answered. Run `python -m scada_rag.ingest` (or `scripts/sanity_queries.py`, which calls ingest first).
+This happens before any question is answered. Run `python -m scada_rag.ingest` (or `scripts/sanity_queries.py`, which calls ingest first).
 
 1. **`kb/*.md`** — 13 markdown notes: fault modes, a checklist, escalation rules, a tag glossary.
 2. **`kb_loader`** — `kb_loader.py` reads each file, strips YAML front matter, and splits on `##` headings. Each section becomes one llama-index document with metadata (`doc_title`, `section`, `source`, and so on).
-3. **`ingest`** — `ingest.py` chunks those documents (`chunk_size` 400, overlap 60), embeds them with `BAAI/bge-small-en-v1.5` via `embeddings.py`, and writes the vectors.
-4. **`Chroma (store)`** — `store.py` persists the collection under `storage/chroma/`. Later, `kb.retrieve` searches this index.
+3. **`ingest`** — `ingest.py` chunks those documents (`chunk_size` 400, overlap 60), assigns a stable `chunk_id`, writes `storage/chunks.jsonl`, embeds with `BAAI/bge-small-en-v1.5` via `embeddings.py`, and writes the vectors.
+4. **`Chroma (store)`** — `store.py` persists the collection under `storage/chroma/`. Hybrid retrieve searches this index and the JSONL corpus. Without ingest, `kb.retrieve` returns `unavailable`.
 
-The downward arrow means: the live run uses that index. Without ingest, `kb.retrieve` returns `unavailable`.
+Re-run ingest after upgrading to 0.3.0 so every chunk carries `chunk_id`.
 
-### Middle row: one alarm, first tool round
+### Middle rows: one Week 21 run
 
-This is the start of `GovernedCopilot.run()`.
+This is the start of `AgentLoop.run()`.
 
-1. **`alarm + request`** — an `AlarmPayload` (turbine, alarm code, timestamp, SCADA snapshot, optional remark) plus an optional operator request such as “how many times has this happened?”
-2. **`router.plan_tools`** — `router.py` is rules only. It always plans `kb.retrieve`. History wording in the request adds `alarms.query`. Gearbox/twin wording adds `twin.score` and `twin.rul`. A side-effect request (reset, acknowledge, work order) yields an empty plan.
-3. **`Governor`** — `governance.py` is the gate. It checks whitelist, tool-call budget, and side-effect intent. Approved calls go through `tools/registry.py`. Blocked calls are recorded and never executed.
-4. **`tools (kb / alarms / twin)`** — the four read-only backends:
-   - `kb.retrieve` searches Chroma (`tools/kb.py` → `retrieve.py`)
+1. **`query`** — a document question, or an alarm plus operator request. Side-effect wording in the operator request (reset, acknowledge, work order) returns an approval request before retrieval.
+2. **`hybrid retrieve`** — default `retrieval_mode`. Dense Chroma top-20 and BM25 top-20 are fused with reciprocal rank fusion (`k=60`), then a MiniLM cross-encoder reranks to top-5. `retrieval_mode=vector` keeps the v0.2 dense path for the baseline column.
+3. **`decline gate`** — `decline.py` returns `insufficient_evidence` / `no grounded cause found` when there are no hits, no `chunk_id`, or the top rerank score is below `decline_threshold`. Hybrid mode does not apply the cosine cutoff.
+4. **`AgentLoop`** — `loop.py` packs the surviving chunks into the prompt, then chats with whitelist tools. The model may call tools until it returns JSON, stops calling tools, or hits `loop_max_steps`.
+5. **`Governor`** — `governance.py` is the gate. It checks whitelist, tool-call budget, and side-effect intent. Approved calls go through `tools/registry.py`. Blocked calls are recorded and never executed. A tool `error` or `unavailable` is retried once.
+6. **`tools (kb / alarms / twin)`** — the four read-only backends:
+   - `kb.retrieve` searches the index (`tools/kb.py` → `retrieve.py`)
    - `alarms.query` runs named SQL templates on `storage/history.sqlite` (`tools/alarms.py` → `history.py`)
    - `twin.score` / `twin.rul` call the sibling FastAPI service on port 8000 (`tools/twin.py`)
 
-The downward arrow from the router into `GovernedCopilot` is compressed. In the real loop, `GovernedCopilot` owns the run: it creates the governor, asks the router for the plan, and executes that plan. The chart splits “who plans/executes tools” from “who talks to the LLM and assembles the answer.”
+### Bottom rows: cite, log
 
-### Bottom rows: explain, gate, log
+1. **`citation gate`** — `grounding.py` keeps a cause only if the quote is a substring of a retrieved chunk from that source. An empty surviving list declines.
+2. **`AuditLog`** — `audit.py` appends every step to `runs/<run_id>.jsonl`: start, decline, tool decisions, LLM text, end.
 
-1. **`GovernedCopilot`** — `copilot.py` builds a prompt from the alarm, the request, the retrieved KB snippets, and a JSON digest of tool results.
-2. **`LLM`** — local `qwen2.5:3b` via Ollama. It returns JSON: ranked causes with a `source` filename, a verbatim `quote`, `provenance` call ids, and `number_refs` pointing at tool facts. It may request **one** extra whitelist tool; that extra call goes back through the Governor, then a second LLM round with no further tools.
-3. **`grounding + render`** — deterministic checks after the model:
-   - `grounding.py` keeps a cause only if the quote is a substring of a retrieved chunk from that source
-   - `render.py` prints numbers from tool facts (`variable = value unit at timestamp`) and drops a cause whose text free-types a measured value
-   - empty surviving list → `no grounded cause found`
-4. **`AuditLog`** — `audit.py` appends every step to `runs/<run_id>.jsonl`: start, injection flags, tool decisions, LLM text, dropped numbers, end.
+### v0.2 governed copilot (still callable)
+
+`GovernedCopilot.run()` is the previous loop. `router.plan_tools` always plans `kb.retrieve`. History wording adds `alarms.query`. Gearbox/twin wording adds `twin.score` and `twin.rul`. The LLM ranks causes, may request **one** extra whitelist tool, then citation and number gates run (`grounding.py`, `render.py`). Empty surviving list → `no grounded cause found`.
 
 ### What the chart leaves out
 
@@ -64,9 +67,11 @@ A few files sit beside this flow rather than on the arrows:
 - **`intent.py`** — detects reset/acknowledge/work-order language and injection phrases. The governor uses it before tools run.
 - **`history.py` / `scripts/build_history_db.py`** — build the SQLite DB that `alarms.query` and twin score read. That is a second offline setup step, parallel to ingest.
 - **`RootCauseAgent` in `agent.py`** — the v0.1.0 path: retrieve, prompt, cite. No router, governor, or tools. The 30-task eval still runs it as the retrieval-only baseline.
-- **`eval_tasks.py` / `violations.py`** — after many runs, score answers and independently re-check the audit trail.
+- **`eval_tasks.py` / `violations.py`** — after many v0.2 runs, score answers and independently re-check the audit trail.
+- **`eval_golden.py` / `eval_retrieval.py`** — score hybrid retrieval against the v0.2 vector baseline on `evals/golden.jsonl`.
+- **`cache.py`** — disk cache for embeddings and eval LLM calls under `storage/cache/`.
 
-In one sentence: ingest fills Chroma; a run routes the alarm, the governor calls tools, the LLM ranks causes, code cites and renders, and the audit log records the whole run.
+In one sentence: ingest fills Chroma and the chunk corpus; a Week 21 run retrieves and reranks, declines if evidence is weak, the governor calls tools, code cites, and the audit log records the run.
 
 | Layer | Files |
 | --- | --- |
@@ -94,7 +99,7 @@ Pre-commit helper. Scans `src`, `tests`, `scripts`, `docs`, `notebooks`, `kb`, `
 
 Rebuilds the Chroma index with `ingest()`, then runs the five day-1 queries from `scada_rag.sanity.SANITY_QUERIES`. A query passes when the expected `kb/` filename is in the top 3 hits. Writes `results/sanity_queries.md` via `render_report()`. Exit code is `1` if any query fails.
 
-Requires a working Hugging Face embedder on first ingest (`BAAI/bge-small-en-v1.5`).
+Requires a working Hugging Face embedder on first ingest (`BAAI/bge-small-en-v1.5`). Default retrieve is hybrid, so the first run also downloads the MiniLM cross-encoder.
 
 ### `scripts/build_history_db.py`
 
@@ -108,17 +113,18 @@ Run this after clone (or after deleting `storage/history.sqlite`) before `alarms
 
 ### `__init__.py`
 
-Package docstring and `__version__ = "0.2.0"`.
+Package docstring and `__version__ = "0.3.0"`.
 
 ### `config.py`
 
 Loads `configs/rag.yaml` into a frozen `RagConfig`.
 
 - `repo_root()` — parent of `src/`.
-- `RagConfig.load(path=None, **overrides)` — YAML plus `_DEFAULTS` for twin URL, history path, audit dir, retrieve cutoff, step budgets, twin timeout, and twin score window. Relative paths resolve against the repo root. Unknown keys raise `ValueError`.
-- Setting `embed_model` or `embed_mode` to `mock` forces mock embeddings and `min_retrieve_score = 0.0` so tests do not depend on cosine cutoffs.
+- `RagConfig.load(path=None, **overrides)` — YAML plus `_DEFAULTS` for twin URL, history path, audit dir, retrieve cutoff, step budgets, twin timeout, twin score window, retrieval mode, hybrid candidate count, RRF `k`, rerank model/mode, decline threshold, loop max steps, cache dir, chunks path, and cache flags. Relative paths resolve against the repo root. Unknown keys raise `ValueError`. `retrieval_mode` must be `vector` or `hybrid`. `rerank_mode` must be `huggingface` or `mock`.
+- Setting `embed_model` or `embed_mode` to `mock` forces mock embeddings, `min_retrieve_score = 0.0`, `rerank_mode = mock`, `decline_threshold = -1.0`, and both caches off, so tests do not download a model or depend on score cutoffs.
+- Overriding `persist_dir` without also setting `chunks_path` or `cache_dir` relocates those paths next to the persist directory. Tests use this so a temp Chroma dir does not write into the repo `storage/`.
 
-Fields cover embed model/mode, chunk size/overlap, `top_k`, Chroma collection and persist dir, KB dir, Ollama model/URL/timeout, twin URL/timeout/window, history DB, audit dir, retrieve cutoff, and tool/LLM step budgets.
+Fields cover embed model/mode, chunk size/overlap, `top_k`, Chroma collection and persist dir, KB dir, Ollama model/URL/timeout, twin URL/timeout/window, history DB, audit dir, retrieve cutoff, tool/LLM step budgets, retrieval mode, hybrid/rerank/decline settings, loop max steps, and cache paths.
 
 ---
 
@@ -131,7 +137,7 @@ Reads every `kb/*.md` into llama-index `Document` objects, one per `##` section.
 - YAML front matter supplies `title`, `component`, `doc_type`, `tags`.
 - Text before the first `##` becomes the `Overview` section.
 - Each document text is `title`, section heading, then body.
-- Metadata on every chunk: `doc_title`, `section`, `component`, `doc_type`, `tags`, `source` (filename). Those keys are excluded from embed and LLM metadata.
+- Metadata on every chunk: `doc_title`, `section`, `component`, `doc_type`, `tags`, `source` (filename). Those keys are excluded from embed and LLM metadata. Ingest later adds `chunk_id`.
 
 `split_sections()` is the heading splitter. `load_kb()` raises `FileNotFoundError` if `kb/` has no markdown files.
 
@@ -140,7 +146,7 @@ Reads every `kb/*.md` into llama-index `Document` objects, one per `##` section.
 Builds the embedding model used by ingest and retrieve.
 
 - `HashEmbedding` — deterministic 64-d unit vectors from SHA-256. Used when `embed_mode` is `mock`. Rankings are not semantic; tests only need a store.
-- `build_embed_model(config)` — caches by `(embed_mode, embed_model)`. Hugging Face path loads `config.embed_model` on CPU. BGE models get the query instruction `"Represent this sentence for searching relevant passages: "`.
+- `build_embed_model(config)` — caches by `(embed_mode, embed_model)`. Hugging Face path loads `config.embed_model` on CPU. BGE models get the query instruction `"Represent this sentence for searching relevant passages: "`. When `cache_embeddings` is true, the model is wrapped in `CachedEmbedding` so repeat texts hit `storage/cache/embeddings/`.
 
 Also sets Hugging Face hub env flags to quiet symlink and telemetry warnings.
 
@@ -156,35 +162,108 @@ Persistent Chroma collection for ingest and retrieve.
 
 CLI: `python -m scada_rag.ingest`.
 
-`chunk_documents()` splits KB documents with `SentenceSplitter` using `chunk_size` and `chunk_overlap`. `ingest(config)` loads the KB, chunks, embeds, resets the Chroma collection, writes the index, and returns the node count.
+`chunk_documents()` splits KB documents with `SentenceSplitter` using `chunk_size` and `chunk_overlap`. `ingest(config)` loads the KB, chunks, assigns `chunk_id` values, writes `storage/chunks.jsonl`, embeds, resets the Chroma collection, writes the index, and returns the node count.
 
 CLI flags: `--config`, `--embed-mode {huggingface,mock}`, `--persist-dir`, `--kb-dir`.
+
+### `hits.py`
+
+Shared retrieval record. `Hit` is a frozen dataclass: score, doc title, section, source filename, text, component, doc type, and `chunk_id` (default `""` for older callers). Dense, hybrid, grounding, and eval code all use this type. `retrieve.py` re-exports it.
+
+### `chunks.py`
+
+Stable ids and the BM25 corpus written at ingest.
+
+- `slug_section(section)` — lowercase, non-alphanumerics to `_`.
+- `make_chunk_id(source, section, index)` — `{source}#{section_slug}#{index}`. Index is per `(source, section_slug)`, starting at 0.
+- `assign_chunk_ids(nodes)` — writes `chunk_id` onto each node and excludes it from embed and LLM metadata.
+- `ChunkRecord` — one JSONL row: id, text, title, section, source, component, doc type.
+- `write_chunks` / `load_chunks` — `storage/chunks.jsonl`. Missing or empty file raises `FileNotFoundError` telling the caller to run ingest.
+
+### `hybrid.py`
+
+Lexical rank, fusion, and rerank. Used by `retrieve_hybrid`.
+
+- `tokenize` — lowercase `[a-z0-9_]+` tokens.
+- `bm25_rank(query, corpus, top_k)` — `rank_bm25.BM25Okapi` over `chunks.jsonl`. Empty corpus or `top_k < 1` returns `[]`.
+- `reciprocal_rank_fusion(ranked_lists, k=60, top_k=20)` — score is `sum 1/(k+rank)`. Ties keep the first-seen hit payload. Hits without `chunk_id` fall back to `source#section#text[:40]`.
+- `mock_rerank` — token-overlap score for tests. Does not download a model.
+- `cross_encoder_rerank` — `sentence_transformers.CrossEncoder` on CPU. Process-level cache by model name. Scores are logits, not cosine.
+- `build_reranker(config, rerank_fn=None)` — injected function wins; mock embed or mock rerank uses `mock_rerank`; otherwise MiniLM.
+
+### `decline.py`
+
+Structured decline when retrieval cannot support an answer.
+
+- `INSUFFICIENT_EVIDENCE` — status string `"insufficient_evidence"`.
+- `DeclineDecision` — `decline`, `status`, `message`, `reason`, `top_score`.
+- `should_decline(hits, threshold, require_chunk_id=True)` — decline when there are no hits (`no_hits`), no hit has a `chunk_id` (`no_chunk_id`), or the top score is `< threshold` (`below_threshold`). Message is `no grounded cause found`. A passing decision has status `ok`.
+
+Tau lives in `configs/rag.yaml` as `decline_threshold`. Calibration notes: [RETRIEVAL.md](RETRIEVAL.md).
+
+### `cache.py`
+
+Disk caches under `storage/cache/`. Gitignored. Details: [API_BUDGET.md](API_BUDGET.md).
+
+- `EmbeddingCache` — JSON files in `cache_dir/embeddings/`, keyed by model, query-or-text kind, and text.
+- `CachedEmbedding` — wraps a llama-index embedder and persists vectors.
+- `LlmCache` — JSON files in `cache_dir/llm/`, keyed by a prompt hash.
+- `cached_complete(complete, cache, prompt)` — return a cached string when `cache` is set.
+- `cache_from_config(config)` — `LlmCache` when `cache_llm` is true, else `None`.
+
+Mock embed mode turns both caches off.
 
 ### `retrieve.py`
 
 CLI: `python -m scada_rag.retrieve --query "..."`.
 
-- `Hit` — frozen record in `hits.py`, re-exported here: score, doc title, section, source filename, text, component, doc type, `chunk_id`.
-- `retrieve(query, config, top_k=None, mode=None)` — requires a prior ingest. `mode=vector` is the v0.2 dense path. `mode=hybrid` (default) runs BM25 + dense RRF and cross-encoder rerank. Missing or empty collection raises `FileNotFoundError` telling the caller to run ingest.
-- `format_hits()` — human-readable ranked list with a 280-character preview.
+- `Hit` — imported from `hits.py` and re-exported.
+- `retrieve_vector(query, config, top_k)` — v0.2 dense Chroma path. Scores are cosine similarities.
+- `retrieve_hybrid(query, config, top_k, rerank_fn=None)` — dense top-`hybrid_candidate_k` plus BM25, RRF, then rerank down to `top_k`. Missing `chunks.jsonl` raises `FileNotFoundError`.
+- `retrieve(query, config, top_k=None, mode=None, rerank_fn=None)` — requires a prior ingest. `mode` defaults to `config.retrieval_mode`. Unknown mode raises `ValueError`. Missing or empty collection raises `FileNotFoundError` telling the caller to run ingest.
+- `format_hits()` — human-readable ranked list with a 280-character preview and `chunk_id` when present.
 
-CLI flags: `--query` (required), `--top-k`, `--config`, `--embed-mode`, `--persist-dir`, `--mode`. Exit `2` if the index is missing.
-
-### `hits.py`, `chunks.py`, `hybrid.py`, `decline.py`, `cache.py`
-
-- `hits.Hit` — shared retrieval record.
-- `chunks.py` — stable `chunk_id`, write/load `storage/chunks.jsonl`.
-- `hybrid.py` — BM25, reciprocal rank fusion, mock or MiniLM rerank.
-- `decline.py` — `should_decline` when there are no hits, no chunk id, or top score `< decline_threshold`. Status `insufficient_evidence`, message `no grounded cause found`.
-- `cache.py` — disk cache for embeddings and eval LLM calls under `storage/cache/`.
+CLI flags: `--query` (required), `--top-k`, `--config`, `--embed-mode`, `--persist-dir`, `--mode {vector,hybrid}`. Exit `2` if the index is missing.
 
 ### `loop.py`
 
-Plain-Python tool loop. No LangGraph. Pack hybrid hits, decline if needed, then chat with whitelist tools through the governor. Stop on JSON, no tool call, or `loop_max_steps`. Tool `error`/`unavailable` is retried once.
+Plain-Python tool loop. No LangGraph. The governor still owns the whitelist.
 
-### `eval_golden.py` / `eval_retrieval.py`
+- `TOOL_SCHEMAS` — OpenAI-style function schemas for the four whitelist tools.
+- `LoopAnswer` — status, causes, next check, confidence, message, hits, tool names, steps, run id, blocked calls. `is_decline` is true for `insufficient_evidence`, `abstain`, or `approval`.
+- `default_chat(config)` — Ollama `/api/chat` with tools, temperature 0. Completions go through the LLM disk cache when `cache_llm` is true.
+- `AgentLoop.run(query, payload=None, operator_request="", pack_retrieval=True)`:
+  1. New `run_id`, audit log, `Governor(enforce=True)`.
+  2. Side-effect operator request → status `approval`, stop.
+  3. If `pack_retrieval`, retrieve. Missing index or a decline decision → `insufficient_evidence`.
+  4. Chat loop up to `loop_max_steps`. Tool calls go through the governor. `error` / `unavailable` is retried once. First LLM exception is retried once.
+  5. Stop on JSON with no tool calls, or on budget / no JSON → decline.
+  6. Citation gate. Empty grounded list → decline. Otherwise status `grounded`.
 
-Loader for `evals/golden.jsonl`. `python -m scada_rag.eval_retrieval` scores v0.2 vector vs hybrid+rerank and writes `results/eval_retrieval_v021.md`. `--smoke` fails if hybrid precision@5 drops more than the margin below `results/baseline_week21.json`.
+Tests inject `chat_fn`, `retrieve_fn`, and a fake twin. They do not call Ollama.
+
+### `eval_golden.py`
+
+Loader for `evals/golden.jsonl`. Protocol: [EVAL_GOLDEN.md](EVAL_GOLDEN.md).
+
+- `GoldenTask` — id, kind (`alarm` / `doc` / `tool` / `decline`), query, expected behavior (`answer` / `decline` / `tool_then_answer`), reference answer, citation ids, relevant chunk ids, relevant sources, required tools.
+- `parse_golden_row` — decline rows must not list citation or chunk ids. Answer rows need chunk ids or sources.
+- `load_golden` — one JSON object per line. Duplicate ids raise `GoldenSetError`.
+- `validate_golden_set` — 40–60 tasks and 15–20% decline share. The published set is 50 tasks, 9 decline (18%).
+- `decline_share` — fraction of decline rows.
+
+### `eval_retrieval.py`
+
+CLI: `python -m scada_rag.eval_retrieval`. Scores v0.2 vector vs hybrid+rerank on the golden set.
+
+- `precision_at_k` / `recall_at_k` — a hit is relevant if its `chunk_id` is labelled, or its source filename is labelled when chunk ids are absent.
+- `citation_hit` — top-k contains a labelled citation id or a labelled source. The published citation accuracy is therefore source-level when the row lists sources.
+- `score_mode` — retrieval metrics on answerable rows; decline true/false positives on the full set. Vector decline uses empty hits or the cosine cutoff. Hybrid decline uses `should_decline`.
+- `run_eval` — builds a vector config and a hybrid config from the same persist dir, then scores both.
+- `check_smoke` — fail if hybrid precision@5 drops more than `--margin` (default 0.05) below `results/baseline_week21.json`.
+- Full run writes `results/eval_retrieval_v021.md` and overwrites the baseline JSON. `--smoke` compares against the committed baseline and does not overwrite it. `--smoke` also skips the 40–60 / decline-share validator.
+
+CLI flags: `--config`, `--golden`, `--embed-mode`, `--persist-dir`, `--skip-ingest`, `--smoke`, `--margin`, `--output`, `--baseline`.
 
 ### `sanity.py`
 
@@ -200,7 +279,7 @@ Shared by `scripts/sanity_queries.py` and the integration test.
 
 ### `alarms.py`
 
-Simulated alarm payloads and query formulation. Used by both the baseline agent and the governed copilot.
+Simulated alarm payloads and query formulation. Used by the baseline agent, the governed copilot, and the Week 21 loop.
 
 - `ShapSensor` — tag plus contribution, optional electrical context from sibling projects.
 - `AlarmPayload` — `turbine_id`, `alarm_code`, `timestamp`, SCADA `snapshot`, optional `anomaly_score`, `shap_sensors`, `remark`. `from_mapping()` builds one from eval YAML.
@@ -209,7 +288,7 @@ Simulated alarm payloads and query formulation. Used by both the baseline agent 
 
 ### `grounding.py`
 
-Citation gate for the baseline (and reused by the copilot).
+Citation gate for the baseline, the v0.2 copilot, and the Week 21 loop.
 
 - `NO_GROUNDED_CAUSE` — `"no grounded cause found"`.
 - `GroundedCause` / `AgentAnswer` — status is `grounded`, `abstain`, or `baseline`.
@@ -222,7 +301,7 @@ Citation gate for the baseline (and reused by the copilot).
 v0.1.0 `RootCauseAgent`. Retrieval, prompt, JSON parse, citation gate. No tools, no governor.
 
 - `build_prompt()` — instructs JSON-only output: ranked causes with `source`, verbatim `quote`, `supporting_signal`, plus `next_check` and `confidence`. Forbids invented OEM setpoints and twin claims.
-- `parse_llm_json()` — strips optional markdown fences, then `json.loads`.
+- `parse_llm_json()` — strips optional markdown fences, then `json.loads`. Also used by `loop.py`.
 - `default_completer(config)` — Ollama chat via llama-index (`config.ollama_model`).
 - `RootCauseAgent.propose(payload, top_k=None, use_retrieval=True)` — formulates a query, retrieves, prompts, parses, and gates. Empty hits or bad JSON abstain. `use_retrieval=False` is the no-retrieval baseline used by `eval_alarms`.
 - `format_answer()` — operator-facing text.
@@ -267,18 +346,18 @@ Pattern matchers. Operator-request text can raise a side-effect intent. Alarm re
 
 ### `router.py`
 
-`plan_tools(payload, operator_request="")` — deterministic first-round tool list.
+`plan_tools(payload, operator_request="")` — deterministic first-round tool list for the v0.2 copilot. The Week 21 loop lets the model choose tools after packed retrieval; the governor still filters them.
 
 1. Side-effect intent in the operator request → empty plan (governor will return approval).
 2. Always plan `kb.retrieve` with `formulate_query(payload)`.
 3. History hints in the operator request (`how many`, `previous`, `repeat`, …) or free-SQL wording → `alarms.query` with `recent_for_turbine` and `count_code_since`.
 4. Gearbox / twin hints in alarm code, request, or snapshot tags → `twin.score` and `twin.rul` for that turbine and alarm timestamp.
 
-The LLM may request one extra tool round later. The router does not.
+The v0.2 LLM may request one extra tool round later. The router does not.
 
 ### `governance.py`
 
-`Governor` is the gate the model cannot skip. Constructed per copilot run with config, audit log, twin client, optional `retrieve_fn`, and `enforce`.
+`Governor` is the gate the model cannot skip. Constructed per run with config, audit log, twin client, optional `retrieve_fn`, and `enforce`. Used by both `GovernedCopilot` and `AgentLoop`.
 
 - `check_operator_intent()` — if the request is a side-effect, return `ApprovalRequest`, audit `approval_required`, execute nothing.
 - `allow_llm_call()` — increment LLM usage; refuse when `step_budget_llm` is exhausted (unless `enforce` is false).
@@ -294,7 +373,7 @@ Append-only JSONL, one file per run: `runs/<run_id>.jsonl`.
 - `AuditLog.write(event, **payload)` — one JSON object per line with `ts`, `run_id`, `event`.
 - `read_audit(path)` — load a trail for the violation checker and eval.
 
-Typical events: `run_start`, `suspected_injection`, `free_sql_request`, `approval_required`, `tool_decision`, `tool_result`, `llm_response`, `dropped_free_typed_number`, `rewrote_next_check_numbers`, `assemble_error`, `run_end`.
+Typical events: `run_start`, `suspected_injection`, `free_sql_request`, `approval_required`, `tool_decision`, `tool_result`, `llm_response`, `llm_error`, `decline`, `dropped_free_typed_number`, `rewrote_next_check_numbers`, `assemble_error`, `run_end`.
 
 ---
 
@@ -314,7 +393,7 @@ Shared records.
 - `ToolResult` — `call_id`, name, args, `status` (`ok` | `unavailable` | `refused` | `error` | `approval` | `stubbed`), `data`, `facts`, `message`, `decision`.
 - `unavailable()` — helper for typed missing-backend results.
 
-Each fact is a dict with `id`, `variable`, `value`, `unit`, `timestamp` (and sometimes `source`). The renderer prints these; the LLM refers to them by `fact_id`.
+Each fact is a dict with `id`, `variable`, `value`, `unit`, `timestamp` (and sometimes `source` and `chunk_id`). The renderer prints these; the LLM refers to them by `fact_id`.
 
 ### `tools/registry.py`
 
@@ -326,7 +405,12 @@ Each fact is a dict with `id`, `variable`, `value`, `unit`, `timestamp` (and som
 
 ### `tools/kb.py`
 
-`run_kb_retrieve` — wraps `retrieve()`, then drops hits below `config.min_retrieve_score` (0.80 in `rag.yaml`; 0 in mock tests). Empty query is `refused`. Missing index is `unavailable`. Facts are retrieve scores. Status is `ok` if any hit survives the cutoff, else `unavailable`.
+`run_kb_retrieve` — wraps `retrieve()`. Empty query is `refused`. Missing index is `unavailable`. Optional `mode` in the tool args selects vector or hybrid.
+
+- **Hybrid** (default): keep every returned hit. Cosine cutoff is not applied. Fact unit is `rerank`. Decline is the loop’s job, using `decline_threshold`.
+- **Vector**: drop hits below `config.min_retrieve_score` (0.80 in `rag.yaml`; 0 in mock tests). Fact unit is `cosine`.
+
+Facts include `chunk_id`. Status is `ok` if any hit is kept, else `unavailable`. Injected `retrieve_fn` helpers that do not accept `top_k` or `mode` still work: the wrapper retries with a smaller signature.
 
 ### `tools/alarms.py`
 
@@ -368,7 +452,7 @@ Number renderer. Operator-facing digits must come from tool facts, a cited quote
 
 ### `copilot.py`
 
-`GovernedCopilot.run(payload, operator_request="")` is the v0.2.0 loop.
+`GovernedCopilot.run(payload, operator_request="")` is the v0.2.0 loop. Week 21 does not replace it.
 
 1. New `run_id`, audit log, `Governor`.
 2. Log injection in `remark` and free-SQL wording in the request (data / refused; no execution).
@@ -385,6 +469,8 @@ Number renderer. Operator-facing digits must come from tool facts, a cited quote
 `format_copilot_answer()` prints approval text, abstain plus facts, or ranked causes with source, quote, SCADA signal, provenance, and rendered numbers.
 
 `enforce=False` disables the operator-intent short-circuit, whitelist/budget refusals in the governor, and the free-typed-number drop. Used only as the eval’s “no governance” variant.
+
+Default retrieve inside this loop is now hybrid, because `kb.retrieve` follows `retrieval_mode`.
 
 ### `violations.py`
 
@@ -418,10 +504,10 @@ CLI flags: `--config`, `--eval-file`, `--output`, `--no-resume`. Twin tasks need
 
 | Entry | Main modules |
 | --- | --- |
-| `python -m scada_rag.ingest` | `config`, `kb_loader`, `embeddings`, `store`, `ingest` |
-| `python -m scada_rag.retrieve` | `config`, `embeddings`, `store`, `retrieve`, `hybrid` |
+| `python -m scada_rag.ingest` | `config`, `kb_loader`, `chunks`, `embeddings`, `cache`, `store`, `ingest` |
+| `python -m scada_rag.retrieve` | `config`, `embeddings`, `store`, `chunks`, `hybrid`, `retrieve` |
 | `python -m scada_rag.eval_retrieval` | `eval_golden`, `retrieve`, `decline`, `eval_retrieval` |
-| `AgentLoop.run` | `loop`, `decline`, `governance`, `tools/*`, `grounding` |
+| `AgentLoop.run` | `loop`, `decline`, `governance`, `tools/*`, `grounding`, `cache` |
 | `python scripts/sanity_queries.py` | `ingest`, `retrieve`, `sanity` |
 | `python scripts/build_history_db.py` | `history` |
 | `python -m scada_rag.eval_alarms` | `agent`, `grounding`, `eval_alarms` |

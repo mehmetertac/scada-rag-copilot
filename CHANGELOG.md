@@ -15,6 +15,7 @@
 
 - Default `kb.retrieve` path is hybrid+rerank. Vector mode remains callable for the baseline column.
 - Ingest writes stable `chunk_id` values and `storage/chunks.jsonl`. Re-run ingest after upgrade.
+- `docs/PYTHON_FILES.md` now describes the Week 21 modules at the same depth as the rest of the package, including hybrid retrieve, decline, `loop.py`, and the golden eval.
 
 ## [0.2.0] - 2026-12-23
 
