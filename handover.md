@@ -1,6 +1,6 @@
 # handover.md
 
-**Last updated:** 2026-12-30
+**Last updated:** 2026-12-31
 
 Week 21: golden retrieval set, hybrid BM25+vector+rerank, structured decline, and a plain-Python tool loop. v0.2 `GovernedCopilot` stays as the governed baseline. Voice, LangGraph, and MCP are not in this step.
 
@@ -75,4 +75,4 @@ Week 22: migrate the loop to LangGraph and expose the same read-only tools over 
 
 ## Key commit
 
-`471917b` — governed tool-calling copilot, 30-task eval, tag `v0.2.0`. Week 21 retrieval and loop work is uncommitted until review.
+`8d677bb` — hybrid retrieval, golden eval set, and plain-Python tool loop. Tag `v0.2.0` is still local.
