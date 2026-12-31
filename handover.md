@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-31
 
-Week 21: golden retrieval set, hybrid BM25+vector+rerank, structured decline, and a plain-Python tool loop. v0.2 `GovernedCopilot` stays as the governed baseline. Voice, LangGraph, and MCP are not in this step.
+Week 21: golden retrieval set, hybrid BM25+vector+rerank, structured decline, and a plain-Python tool loop. `docs/PYTHON_FILES.md` describes those modules file by file. v0.2 `GovernedCopilot` stays as the governed baseline. Voice, LangGraph, and MCP are not in this step.
 
 ---
 
@@ -75,4 +75,4 @@ Week 22: migrate the loop to LangGraph and expose the same read-only tools over 
 
 ## Key commit
 
-`8d677bb` — hybrid retrieval, golden eval set, and plain-Python tool loop. Tag `v0.2.0` is still local.
+`c0c71aa` — `docs/PYTHON_FILES.md` now covers Week 21 modules in full. Functional Week 21 commit is `8d677bb`. Tag `v0.2.0` is still local.
